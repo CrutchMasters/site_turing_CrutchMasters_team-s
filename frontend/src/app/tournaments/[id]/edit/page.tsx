@@ -661,7 +661,9 @@ export default function TournamentEditPage() {
             });
             if (!roundsRes.ok) {
                 const err = await roundsRes.json().catch(() => ({}));
-                throw new Error(err.detail ?? `Помилка збереження раундів: ${roundsRes.statusText}`);
+                const detail = err.detail ?? roundsRes.statusText;
+                // Турнір уже збережено першим запитом, тому чесно кажемо, що збережено частково
+                throw new Error(`Основні дані турніру збережено, але раунди — ні: ${detail}. Виправте налаштування раундів і збережіть ще раз.`);
             }
 
             showSuccess(t.editTourney?.successSaved ?? "Зміни збережено ✓");
