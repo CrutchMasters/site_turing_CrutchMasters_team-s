@@ -9,7 +9,7 @@ import BannerEditorModal from '@/components/BannerEditorModal';
 
 import Sidebar from "@/components/Sidebar";
 import { DatePicker, TimePicker } from "@/components/DateTimePicker";
-import RoundSettingsPanel, { type RoundData } from "@/components/RoundSettingsPanel";
+import RoundSettingsPanel, { type RoundData, validateRoundsData } from "@/components/RoundSettingsPanel";
 import TournamentTimeline, { type RoundSlice } from "@/components/TournamentTimeline";
 import MobileHeader from "@/components/MobileHeader";
 import { useTheme } from "@/hooks/useTheme";
@@ -319,12 +319,19 @@ export default function RegisterTourney() {
         n,
         start: parseLocalDt(rd?.startDate ?? '', rd?.startTime ?? ''),
         end:   parseLocalDt(rd?.deadlineDate ?? '', rd?.deadlineTime ?? ''),
+        jd:    parseLocalDt(rd?.judgingDeadlineDate ?? '', rd?.judgingDeadlineTime ?? ''),
       };
-    }).filter(r => r.start || r.end);
+    }).filter(r => r.start || r.end || r.jd);
 
     for (const r of roundSlices) {
       if (r.start && r.end && r.start >= r.end)
         addErr(`round_${r.n}_start`, `Раунд ${r.n}: початок повинен бути раніше за дедлайн.`);
+      if (r.jd) {
+        if (r.end && r.jd <= r.end)
+          addErr(`round_${r.n}_jd`, `Раунд ${r.n}: дедлайн оцінювання повинен бути пізніше за дедлайн здачі.`);
+        if (te && r.jd > te)
+          addErr(`round_${r.n}_jd`, `Раунд ${r.n}: дедлайн оцінювання не може виходити за межі турніру.`);
+      }
       if (ts && r.start && r.start < ts)
         addErr(`round_${r.n}_start`, fe[`round_${r.n}_start`] ?? `Раунд ${r.n}: початок раунду не може бути раніше за старт турніру.`);
       if (te && r.end && r.end > te)
@@ -333,9 +340,16 @@ export default function RegisterTourney() {
     for (let i = 0; i < roundSlices.length - 1; i++) {
       const cur = roundSlices[i];
       const nxt = roundSlices[i + 1];
-      if (cur.end && nxt.start && cur.end > nxt.start)
-        addErr(`round_${nxt.n}_start`, `Раунд ${nxt.n} починається до завершення раунду ${cur.n}. Раунди не можуть перекриватися.`);
+      const curEffectiveEnd = cur.jd ?? cur.end;
+      if (curEffectiveEnd && nxt.start && curEffectiveEnd > nxt.start) {
+        const boundary = cur.jd ? 'дедлайн оцінювання' : 'дедлайн здачі';
+        addErr(`round_${nxt.n}_start`, `Раунд ${nxt.n} починається до завершення раунду ${cur.n} (${boundary}). Раунди не можуть перекриватися.`);
+      }
     }
+
+    // Критерії: хоча б один, усі з назвою, сума ваг = 100 % (як на сторінці редагування)
+    const criteriaErr = validateRoundsData(roundsData, roundCount);
+    if (criteriaErr) addErr('criteria', criteriaErr);
     // ─────────────────────────────────────────────────────────────────────────
 
     if (hasErr) { setFieldErrors(fe); return; }
@@ -462,17 +476,28 @@ export default function RegisterTourney() {
         const errMsg: string = err.detail ?? JSON.stringify(err);
 
         // Rollback: видаляємо щойно створений турнір, щоб не було дубліката при наступній спробі
+        let rolledBack = false;
         try {
           const rollbackToken = await getToken();
           if (rollbackToken) {
-            await fetch(`${API_URL}/api/tournaments/${tournamentId}`, {
+            const delRes = await fetch(`${API_URL}/api/tournaments/${tournamentId}`, {
               method: 'DELETE',
               headers: { Authorization: `Bearer ${rollbackToken}` },
             });
-            console.warn('[ROLLBACK] Турнір видалено через помилку збереження раундів:', tournamentId);
+            rolledBack = delRes.ok;
+            if (rolledBack) console.warn('[ROLLBACK] Турнір видалено через помилку збереження раундів:', tournamentId);
+            else console.error('[ROLLBACK] Сервер не видалив турнір:', delRes.status);
           }
         } catch (rollbackErr) {
           console.error('[ROLLBACK] Не вдалося видалити турнір:', rollbackErr);
+        }
+        if (!rolledBack) {
+          // Турнір залишився без раундів — не губимо його мовчки: ведемо до редагування
+          throw new Error(
+            `Турнір створено, але раунди не збережено: ${errMsg}. ` +
+            `Відкрийте турнір у режимі редагування та налаштуйте раунди ще раз. ` +
+            `(Не створюйте турнір повторно: назва вже зайнята.)`
+          );
         }
 
         if (errMsg.includes('rounds_number_check') || errMsg.includes('number_check')) {
