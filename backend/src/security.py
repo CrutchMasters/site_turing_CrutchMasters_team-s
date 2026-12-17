@@ -117,12 +117,10 @@ def preload_jwks():
 
 
 def get_caller(token: str) -> dict:
-    print(f"[get_caller] token prefix={token[:40]!r}", flush=True)
     jwt_payload  = decode_jwt_payload(token)
     user_id      = jwt_payload.get("sub")
     caller_email = jwt_payload.get("email")
 
-    print(f"[get_caller] id(sub)={user_id!r} email={caller_email!r}", flush=True)
 
     if not user_id and not caller_email:
         raise HTTPException(status_code=401, detail="Invalid token: no sub or email claim")
@@ -149,7 +147,6 @@ def get_caller(token: str) -> dict:
         except Exception as e:
             print(f"[get_caller] DB error (email lookup): {e}", flush=True)
 
-    print(f"[get_caller] account found: {account}", flush=True)
     if not account:
         raise HTTPException(
             status_code=403,
